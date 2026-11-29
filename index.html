@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Manga Market · compra y vende mangas</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Dela+Gothic+One&family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --paper:#f4f5fa; --ink:#14151f; --accent:#ff3b5c; --blue:#2b4bff; --line:#14151f; --muted:#5b5e73;
+  --display:"Dela Gothic One","Arial Black",Impact,sans-serif;
+  --body:"Zen Kaku Gothic New","Segoe UI",Roboto,Arial,sans-serif;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--body);font-size:16px;line-height:1.5}
+.dots{background-image:radial-gradient(var(--ink) 1px,transparent 1.4px);background-size:7px 7px}
+header{border-bottom:3px solid var(--line);background:#fff}
+.wrap{max-width:1100px;margin:0 auto;padding:0 20px}
+.top{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;padding:28px 0 20px;flex-wrap:wrap}
+h1{font-family:var(--display);font-weight:400;font-size:clamp(2rem,6vw,3.4rem);line-height:1;margin:0}
+h1 span{background:var(--accent);color:#fff;padding:0 .18em;display:inline-block;transform:rotate(-2deg)}
+.tag{margin:8px 0 0;color:var(--muted);max-width:44ch}
+.search{flex:1 1 240px;max-width:340px}
+.search input{width:100%;padding:12px 14px;border:3px solid var(--line);border-radius:0;font:inherit;background:#fff}
+.chips{display:flex;gap:8px;flex-wrap:wrap;padding:0 0 20px}
+.chip{font:inherit;font-weight:700;padding:8px 16px;border:2px solid var(--line);background:#fff;color:var(--ink);cursor:pointer;border-radius:999px}
+.chip:hover{background:var(--paper)}
+.chip[aria-pressed="true"]{background:var(--ink);color:#fff}
+:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+main{padding:28px 0 60px}
+.count{color:var(--muted);margin:0 0 18px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:22px}
+.card{background:#fff;border:3px solid var(--line);box-shadow:6px 6px 0 var(--ink);display:flex;flex-direction:column}
+.cover{aspect-ratio:3/4;border-bottom:3px solid var(--line);position:relative;overflow:hidden;display:flex;align-items:center;justify-content:center}
+.cover img{width:100%;height:100%;object-fit:cover}
+.cover .ph{position:absolute;inset:0;opacity:.14}
+.cover b{font-family:var(--display);font-weight:400;font-size:5rem;position:relative;color:var(--ink)}
+.g-shonen{background:#ffd23f}.g-shojo{background:#ff9ec0}.g-seinen{background:#9bb0ff}.g-rom-com{background:#ffb08a}.g-otros{background:#c9ecd0}
+.info{padding:14px;display:flex;flex-direction:column;gap:6px;flex:1}
+.info h2{font-size:1.05rem;margin:0;line-height:1.25}
+.autor{margin:0;color:var(--muted);font-size:.9rem}
+.meta{display:flex;gap:6px;flex-wrap:wrap;margin-top:2px}
+.badge{font-size:.8rem;font-weight:700;border:2px solid var(--line);padding:1px 8px;background:var(--paper)}
+.badge.entrega{background:var(--blue);color:#fff;border-color:var(--blue)}
+.row{margin-top:auto;display:flex;align-items:baseline;justify-content:space-between;padding-top:8px}
+.precio{font-family:var(--display);font-size:1.5rem}
+.ciudad{color:var(--muted);font-size:.9rem}
+.msg{border:3px dashed var(--line);background:#fff;padding:28px;text-align:center}
+footer{border-top:3px solid var(--line);padding:20px 0;color:var(--muted);font-size:.9rem;background:#fff}
+@media (prefers-reduced-motion:no-preference){.card{transition:transform .12s}.card:hover{transform:translate(-2px,-2px)}}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <div class="top">
+      <div>
+        <h1>Manga <span>Market</span></h1>
+        <p class="tag">Compra y vende mangas de segunda mano. Queda en persona o recíbelos por envío.</p>
+      </div>
+      <div class="search"><input id="q" type="search" placeholder="Buscar por título o autor" aria-label="Buscar mangas"></div>
+    </div>
+    <div class="chips" id="chips" role="group" aria-label="Filtrar por género"></div>
+  </div>
+</header>
+
+<main class="wrap">
+  <p class="count" id="count" aria-live="polite"></p>
+  <div id="list" class="grid"></div>
+</main>
+
+<footer><div class="wrap">Manga Market · versión de prueba</div></footer>
+
+<script>
+// ---- Configuración de Supabase (clave pública, segura para la web) ----
+const SUPABASE_URL = "https://aolkadciawepahgrfllo.supabase.co";
+const SUPABASE_KEY = "sb_publishable_0rLGy597GPT03DRmsxl2vA_lFwOeNfG";
+
+const GENEROS = ["todos","shonen","shojo","seinen","rom-com","otros"];
+let anuncios = [], genero = "todos", texto = "";
+
+const $list = document.getElementById("list");
+const $count = document.getElementById("count");
+const $chips = document.getElementById("chips");
+
+function esc(s){ return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+function claseGenero(g){ return GENEROS.includes(g) && g !== "todos" ? "g-" + g : "g-otros"; }
+
+function pintarChips(){
+  $chips.innerHTML = GENEROS.map(g =>
+    `<button class="chip" data-g="${g}" aria-pressed="${g === genero}">${g === "todos" ? "Todos" : g}</button>`).join("");
+}
+$chips.addEventListener("click", e => {
+  const b = e.target.closest(".chip"); if(!b) return;
+  genero = b.dataset.g; pintarChips(); pintar();
+});
+document.getElementById("q").addEventListener("input", e => { texto = e.target.value.trim().toLowerCase(); pintar(); });
+
+function pintar(){
+  const lista = anuncios.filter(a =>
+    (genero === "todos" || a.genero === genero) &&
+    (!texto || (a.titulo + " " + (a.autor || "")).toLowerCase().includes(texto)));
+  $count.textContent = lista.length === 1 ? "1 manga" : lista.length + " mangas";
+  if(!lista.length){
+    $list.innerHTML = `<div class="msg" style="grid-column:1/-1">No hay mangas con esos filtros. Prueba con otro género o borra la búsqueda.</div>`;
+    return;
+  }
+  $list.innerHTML = lista.map(a => `
+    <article class="card">
+      <div class="cover ${claseGenero(a.genero)}">
+        ${a.foto_url ? `<img src="${esc(a.foto_url)}" alt="Portada de ${esc(a.titulo)}" loading="lazy">`
+                     : `<div class="ph dots"></div><b>${esc(a.titulo.charAt(0))}</b>`}
+      </div>
+      <div class="info">
+        <h2>${esc(a.titulo)}</h2>
+        <p class="autor">${esc(a.autor)}</p>
+        <div class="meta">
+          <span class="badge">${esc(a.genero)}</span>
+          <span class="badge">${esc(a.estado)}</span>
+          <span class="badge entrega">${esc(a.entrega)}</span>
+        </div>
+        <div class="row">
+          <span class="precio">${Number(a.precio).toFixed(2).replace(".", ",")} €</span>
+          <span class="ciudad">${esc(a.ciudad)}</span>
+        </div>
+      </div>
+    </article>`).join("");
+}
+
+async function cargar(){
+  $list.innerHTML = `<div class="msg" style="grid-column:1/-1">Cargando mangas…</div>`;
+  try{
+    const r = await fetch(`${SUPABASE_URL}/rest/v1/anuncios?select=*&order=created_at.desc`, {
+      headers: { apikey: SUPABASE_KEY }
+    });
+    if(!r.ok) throw new Error("Error " + r.status);
+    anuncios = await r.json();
+    pintar();
+  }catch(err){
+    $count.textContent = "";
+    $list.innerHTML = `<div class="msg" style="grid-column:1/-1">No se han podido cargar los mangas. Comprueba tu conexión y la URL y la clave de Supabase. (${esc(err.message)})</div>`;
+  }
+}
+pintarChips();
+cargar();
+</script>
+</body>
+</html>
