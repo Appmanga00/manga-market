@@ -74,6 +74,12 @@ dialog{max-height:calc(100% - 32px);overflow:auto}
 .m.mio{align-self:flex-end;background:var(--blue);color:#fff;border-color:var(--blue)}
 .envio{display:flex;gap:8px}
 .envio input{flex:1}
+.mis-botones{display:flex;gap:8px;margin-top:10px}
+.mis-botones .btn{margin-top:0}
+.tag-vendido{position:absolute;top:12px;left:-6px;z-index:2;background:var(--accent);color:#fff;font-family:var(--display);padding:4px 14px;border:3px solid var(--line);transform:rotate(-4deg)}
+.card.vendido .cover img,.card.vendido .cover b,.card.vendido .cover .ph{filter:grayscale(1);opacity:.55}
+.check{display:flex;align-items:center;gap:8px;margin-top:14px;font-weight:700}
+.check input{width:auto}
 @media (prefers-reduced-motion:no-preference){.card{transition:transform .12s}.card:hover{transform:translate(-2px,-2px)}}
 </style>
 </head>
@@ -147,6 +153,30 @@ dialog{max-height:calc(100% - 32px);overflow:auto}
   </form>
 </dialog>
 
+<dialog id="dlg-editar" aria-labelledby="de-titulo">
+  <h2 id="de-titulo">Editar anuncio</h2>
+  <form id="form-editar">
+    <label for="e-precio">Precio (€)</label>
+    <input id="e-precio" name="precio" type="number" min="0" max="9999" step="0.01" required>
+    <label for="e-estado">Estado</label>
+    <select id="e-estado" name="estado" required>
+      <option>como nuevo</option><option>buen estado</option><option>usado</option>
+    </select>
+    <label for="e-ciudad">Ciudad</label>
+    <input id="e-ciudad" name="ciudad" type="text" maxlength="60">
+    <label for="e-entrega">Entrega</label>
+    <select id="e-entrega" name="entrega" required>
+      <option>en persona</option><option>envío</option><option>en persona o envío</option>
+    </select>
+    <label class="check"><input name="vendido" type="checkbox"> Ya está vendido</label>
+    <p class="aviso" id="aviso-editar" role="status"></p>
+    <div class="acciones">
+      <button class="btn fuerte" type="submit" id="e-enviar">Guardar cambios</button>
+      <button class="btn" type="button" id="e-cerrar">Cancelar</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="dlg-chat" aria-labelledby="chat-titulo">
   <h2 id="chat-titulo">Mis chats</h2>
   <div id="chat-lista" class="chat-lista"></div>
@@ -199,8 +229,9 @@ function pintar(){
     return;
   }
   $list.innerHTML = lista.map(a => `
-    <article class="card">
+    <article class="card${a.vendido ? " vendido" : ""}">
       <div class="cover ${claseGenero(a.genero)}">
+        ${a.vendido ? `<span class="tag-vendido">Vendido</span>` : ""}
         ${a.foto_url ? `<img src="${esc(a.foto_url)}" alt="Portada de ${esc(a.titulo)}" loading="lazy">`
                      : `<div class="ph dots"></div><b>${esc(a.titulo.charAt(0))}</b>`}
       </div>
@@ -216,8 +247,8 @@ function pintar(){
           <span class="precio">${Number(a.precio).toFixed(2).replace(".", ",")} €</span>
           <span class="ciudad">${esc(a.ciudad)}</span>
         </div>
-        ${sesion && a.user_id && a.user_id === idUsuario() ? `<button class="btn borrar" data-id="${a.id}">Borrar mi anuncio</button>` : ""}
-        ${a.user_id && !(sesion && a.user_id === idUsuario()) ? `<button class="btn contactar" data-id="${a.id}">Contactar con el vendedor</button>` : ""}
+        ${sesion && a.user_id && a.user_id === idUsuario() ? `<div class="mis-botones"><button class="btn editar" data-id="${a.id}">Editar</button><button class="btn borrar" data-id="${a.id}">Borrar</button></div>` : ""}
+        ${a.user_id && !a.vendido && !(sesion && a.user_id === idUsuario()) ? `<button class="btn contactar" data-id="${a.id}">Contactar con el vendedor</button>` : ""}
       </div>
     </article>`).join("");
 }
@@ -422,6 +453,53 @@ $lista.addEventListener("click", e => { const b = e.target.closest(".conv"); if(
 document.getElementById("chat-volver").addEventListener("click", abrirChats);
 document.getElementById("chat-cerrar").addEventListener("click", () => $dc.close());
 $dc.addEventListener("close", detener);
+
+// ---- Editar un anuncio propio ----
+const $de = document.getElementById("dlg-editar");
+const $fe = document.getElementById("form-editar");
+const $avisoE = document.getElementById("aviso-editar");
+let editandoId = null;
+$list.addEventListener("click", e => {
+  const b = e.target.closest(".editar"); if(!b) return;
+  if(!sesionValida()) return;
+  const a = anuncios.find(x => String(x.id) === b.dataset.id); if(!a) return;
+  editandoId = a.id;
+  document.getElementById("de-titulo").textContent = a.titulo;
+  $fe.elements.precio.value = a.precio;
+  $fe.elements.estado.value = a.estado;
+  $fe.elements.ciudad.value = a.ciudad || "";
+  $fe.elements.entrega.value = a.entrega;
+  $fe.elements.vendido.checked = !!a.vendido;
+  $avisoE.textContent = "";
+  $de.showModal();
+});
+document.getElementById("e-cerrar").addEventListener("click", () => $de.close());
+$fe.addEventListener("submit", async e => {
+  e.preventDefault();
+  if(!sesionValida() || !editandoId) return;
+  const boton = document.getElementById("e-enviar");
+  boton.disabled = true;
+  $avisoE.textContent = "Guardando…";
+  try{
+    const r = await fetch(`${SUPABASE_URL}/rest/v1/anuncios?id=eq.${editandoId}`, {
+      method: "PATCH",
+      headers: cabeceras({ "Content-Type": "application/json", Prefer: "return=minimal" }),
+      body: JSON.stringify({
+        precio: parseFloat(String($fe.elements.precio.value).replace(",", ".")),
+        estado: $fe.elements.estado.value,
+        ciudad: $fe.elements.ciudad.value.trim() || null,
+        entrega: $fe.elements.entrega.value,
+        vendido: $fe.elements.vendido.checked
+      })
+    });
+    if(!r.ok) throw new Error();
+    $de.close(); cargar();
+  }catch(err){
+    $avisoE.textContent = "No se han podido guardar los cambios. Sal, vuelve a entrar e inténtalo de nuevo.";
+  }finally{
+    boton.disabled = false;
+  }
+});
 
 // ---- Borrar un anuncio propio ----
 $list.addEventListener("click", async e => {
