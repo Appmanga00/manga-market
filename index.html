@@ -49,6 +49,18 @@ main{padding:28px 0 60px}
 .ciudad{color:var(--muted);font-size:.9rem}
 .msg{border:3px dashed var(--line);background:#fff;padding:28px;text-align:center}
 footer{border-top:3px solid var(--line);padding:20px 0;color:var(--muted);font-size:.9rem;background:#fff}
+.auth{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.quien{font-size:.9rem;color:var(--muted);max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.btn{font:inherit;font-weight:700;padding:9px 16px;border:3px solid var(--line);background:#fff;color:var(--ink);cursor:pointer;border-radius:0}
+.btn.fuerte{background:var(--accent);color:#fff;box-shadow:3px 3px 0 var(--ink)}
+dialog{border:3px solid var(--line);box-shadow:8px 8px 0 var(--ink);padding:24px;max-width:380px;width:calc(100% - 32px);background:#fff;color:var(--ink);font-family:var(--body)}
+dialog::backdrop{background:rgba(20,21,31,.55)}
+dialog h2{font-family:var(--display);font-weight:400;margin:0 0 14px;font-size:1.5rem}
+dialog label{display:block;font-weight:700;font-size:.9rem;margin:10px 0 4px}
+dialog input{width:100%;padding:10px 12px;border:3px solid var(--line);font:inherit;border-radius:0}
+.aviso{min-height:1.4em;margin:12px 0 0;font-size:.9rem;color:var(--accent);font-weight:700}
+.acciones{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}
+.cambiar{background:none;border:0;font:inherit;color:var(--blue);text-decoration:underline;cursor:pointer;padding:0;margin-top:14px}
 @media (prefers-reduced-motion:no-preference){.card{transition:transform .12s}.card:hover{transform:translate(-2px,-2px)}}
 </style>
 </head>
@@ -61,6 +73,7 @@ footer{border-top:3px solid var(--line);padding:20px 0;color:var(--muted);font-s
         <p class="tag">Compra y vende mangas de segunda mano. Queda en persona o recíbelos por envío.</p>
       </div>
       <div class="search"><input id="q" type="search" placeholder="Buscar por título o autor" aria-label="Buscar mangas"></div>
+      <div class="auth" id="auth"></div>
     </div>
     <div class="chips" id="chips" role="group" aria-label="Filtrar por género"></div>
   </div>
@@ -70,6 +83,22 @@ footer{border-top:3px solid var(--line);padding:20px 0;color:var(--muted);font-s
   <p class="count" id="count" aria-live="polite"></p>
   <div id="list" class="grid"></div>
 </main>
+
+<dialog id="dlg" aria-labelledby="dlg-titulo">
+  <h2 id="dlg-titulo">Entrar</h2>
+  <form id="form-auth">
+    <label for="f-email">Email</label>
+    <input id="f-email" name="email" type="email" autocomplete="email" required>
+    <label for="f-pass">Contraseña</label>
+    <input id="f-pass" name="password" type="password" minlength="6" autocomplete="current-password" required>
+    <p class="aviso" id="aviso" role="status"></p>
+    <div class="acciones">
+      <button class="btn fuerte" type="submit" id="f-enviar">Entrar</button>
+      <button class="btn" type="button" id="f-cerrar">Cancelar</button>
+    </div>
+    <button class="cambiar" type="button" id="f-cambiar">¿No tienes cuenta? Regístrate</button>
+  </form>
+</dialog>
 
 <footer><div class="wrap">Manga Market · versión de prueba</div></footer>
 
@@ -143,6 +172,86 @@ async function cargar(){
     $list.innerHTML = `<div class="msg" style="grid-column:1/-1">No se han podido cargar los mangas. Comprueba tu conexión y la URL y la clave de Supabase. (${esc(err.message)})</div>`;
   }
 }
+// ---- Cuentas de usuario ----
+const $auth = document.getElementById("auth");
+const $dlg = document.getElementById("dlg");
+const $form = document.getElementById("form-auth");
+const $aviso = document.getElementById("aviso");
+let modo = "entrar", sesion = null;
+
+function leerSesion(){
+  try{
+    const s = JSON.parse(localStorage.getItem("mm_sesion") || "null");
+    if(s && s.expires_at * 1000 > Date.now()) return s;
+  }catch(e){}
+  return null;
+}
+function guardarSesion(d){
+  try{
+    if(d){
+      localStorage.setItem("mm_sesion", JSON.stringify({
+        access_token: d.access_token,
+        refresh_token: d.refresh_token,
+        expires_at: d.expires_at || Math.floor(Date.now()/1000) + (d.expires_in || 3600),
+        email: d.user && d.user.email
+      }));
+    } else { localStorage.removeItem("mm_sesion"); }
+  }catch(e){}
+  sesion = leerSesion();
+  pintarAuth();
+}
+function pintarAuth(){
+  $auth.innerHTML = sesion
+    ? `<span class="quien">${esc(sesion.email)}</span><button class="btn" data-a="salir">Salir</button>`
+    : `<button class="btn" data-a="entrar">Entrar</button><button class="btn fuerte" data-a="registro">Registrarse</button>`;
+}
+function abrirDialogo(m){
+  modo = m;
+  const reg = m === "registro";
+  document.getElementById("dlg-titulo").textContent = reg ? "Crear cuenta" : "Entrar";
+  document.getElementById("f-enviar").textContent = reg ? "Crear cuenta" : "Entrar";
+  document.getElementById("f-cambiar").textContent = reg ? "¿Ya tienes cuenta? Entra" : "¿No tienes cuenta? Regístrate";
+  document.getElementById("f-pass").autocomplete = reg ? "new-password" : "current-password";
+  $aviso.textContent = "";
+  if(!$dlg.open) $dlg.showModal();
+}
+function traducir(d){
+  const t = String(d.msg || d.error_description || d.message || "");
+  if(/invalid login/i.test(t)) return "Email o contraseña incorrectos.";
+  if(/already registered|already been registered/i.test(t)) return "Ese email ya tiene cuenta. Pulsa Entrar.";
+  if(/at least 6|weak/i.test(t)) return "La contraseña debe tener al menos 6 caracteres.";
+  if(/rate limit|too many/i.test(t)) return "Demasiados intentos. Espera unos minutos y vuelve a probar.";
+  if(/not confirmed/i.test(t)) return "Confirma tu email antes de entrar.";
+  return t || "No se ha podido completar. Inténtalo de nuevo.";
+}
+$auth.addEventListener("click", e => {
+  const b = e.target.closest("button"); if(!b) return;
+  if(b.dataset.a === "salir") guardarSesion(null); else abrirDialogo(b.dataset.a);
+});
+document.getElementById("f-cerrar").addEventListener("click", () => $dlg.close());
+document.getElementById("f-cambiar").addEventListener("click", () => abrirDialogo(modo === "registro" ? "entrar" : "registro"));
+$form.addEventListener("submit", async e => {
+  e.preventDefault();
+  const email = $form.email.value.trim(), password = $form.password.value;
+  $aviso.textContent = "Un momento…";
+  const ruta = modo === "registro" ? "/auth/v1/signup" : "/auth/v1/token?grant_type=password";
+  try{
+    const r = await fetch(SUPABASE_URL + ruta, {
+      method: "POST",
+      headers: { apikey: SUPABASE_KEY, "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password })
+    });
+    const d = await r.json();
+    if(!r.ok){ $aviso.textContent = traducir(d); return; }
+    if(d.access_token){ guardarSesion(d); $form.reset(); $dlg.close(); }
+    else { $aviso.textContent = "Cuenta creada. Revisa tu correo para confirmarla y luego pulsa Entrar."; }
+  }catch(err){
+    $aviso.textContent = "No se ha podido conectar. Comprueba tu conexión.";
+  }
+});
+sesion = leerSesion();
+pintarAuth();
+
 pintarChips();
 cargar();
 </script>
