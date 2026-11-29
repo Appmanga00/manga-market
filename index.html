@@ -64,6 +64,16 @@ dialog{max-height:calc(100% - 32px);overflow:auto}
 .acciones{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}
 .cambiar{background:none;border:0;font:inherit;color:var(--blue);text-decoration:underline;cursor:pointer;padding:0;margin-top:14px}
 .borrar{margin-top:10px;border-color:var(--accent);color:var(--accent);font-size:.85rem;padding:6px 10px}
+.contactar{margin-top:10px;font-size:.85rem;padding:6px 10px}
+#dlg-chat{max-width:480px}
+.chat-lista{display:grid;gap:8px}
+.conv{text-align:left;font:inherit;font-weight:700;padding:10px 12px;border:3px solid var(--line);background:#fff;color:var(--ink);cursor:pointer}
+.conv small{display:block;font-weight:400;color:var(--muted)}
+.msgs{height:min(50vh,320px);overflow:auto;border:3px solid var(--line);padding:10px;display:flex;flex-direction:column;gap:6px;background:var(--paper);margin:10px 0}
+.m{max-width:80%;padding:6px 10px;border:2px solid var(--line);background:#fff;overflow-wrap:anywhere}
+.m.mio{align-self:flex-end;background:var(--blue);color:#fff;border-color:var(--blue)}
+.envio{display:flex;gap:8px}
+.envio input{flex:1}
 @media (prefers-reduced-motion:no-preference){.card{transition:transform .12s}.card:hover{transform:translate(-2px,-2px)}}
 </style>
 </head>
@@ -137,6 +147,21 @@ dialog{max-height:calc(100% - 32px);overflow:auto}
   </form>
 </dialog>
 
+<dialog id="dlg-chat" aria-labelledby="chat-titulo">
+  <h2 id="chat-titulo">Mis chats</h2>
+  <div id="chat-lista" class="chat-lista"></div>
+  <div id="chat-hilo" hidden>
+    <button class="cambiar" type="button" id="chat-volver">← Volver a mis chats</button>
+    <div class="msgs" id="msgs" aria-live="polite"></div>
+    <form class="envio" id="form-msg">
+      <input id="m-texto" name="texto" type="text" maxlength="500" placeholder="Escribe un mensaje" autocomplete="off" required aria-label="Mensaje">
+      <button class="btn fuerte" type="submit">Enviar</button>
+    </form>
+  </div>
+  <p class="aviso" id="aviso-chat" role="status"></p>
+  <div class="acciones"><button class="btn" type="button" id="chat-cerrar">Cerrar</button></div>
+</dialog>
+
 <footer><div class="wrap">Manga Market · versión de prueba</div></footer>
 
 <script>
@@ -192,6 +217,7 @@ function pintar(){
           <span class="ciudad">${esc(a.ciudad)}</span>
         </div>
         ${sesion && a.user_id && a.user_id === idUsuario() ? `<button class="btn borrar" data-id="${a.id}">Borrar mi anuncio</button>` : ""}
+        ${a.user_id && !(sesion && a.user_id === idUsuario()) ? `<button class="btn contactar" data-id="${a.id}">Contactar con el vendedor</button>` : ""}
       </div>
     </article>`).join("");
 }
@@ -241,7 +267,7 @@ function guardarSesion(d){
 }
 function pintarAuth(){
   $auth.innerHTML = sesion
-    ? `<span class="quien">${esc(sesion.email)}</span><button class="btn fuerte" data-a="vender">Vender un manga</button><button class="btn" data-a="salir">Salir</button>`
+    ? `<span class="quien">${esc(sesion.email)}</span><button class="btn fuerte" data-a="vender">Vender un manga</button><button class="btn" data-a="chats">Mis chats</button><button class="btn" data-a="salir">Salir</button>`
     : `<button class="btn" data-a="entrar">Entrar</button><button class="btn fuerte" data-a="registro">Registrarse</button>`;
 }
 function abrirDialogo(m){
@@ -267,6 +293,7 @@ $auth.addEventListener("click", e => {
   const b = e.target.closest("button"); if(!b) return;
   if(b.dataset.a === "salir") guardarSesion(null);
   else if(b.dataset.a === "vender"){ document.getElementById("aviso-vender").textContent = ""; document.getElementById("dlg-vender").showModal(); }
+  else if(b.dataset.a === "chats") abrirChats();
   else abrirDialogo(b.dataset.a);
 });
 document.getElementById("f-cerrar").addEventListener("click", () => $dlg.close());
@@ -290,6 +317,112 @@ $form.addEventListener("submit", async e => {
     $aviso.textContent = "No se ha podido conectar. Comprueba tu conexión.";
   }
 });
+// ---- Chat con el vendedor ----
+const $dc = document.getElementById("dlg-chat");
+const $lista = document.getElementById("chat-lista");
+const $hilo = document.getElementById("chat-hilo");
+const $msgs = document.getElementById("msgs");
+const $avisoC = document.getElementById("aviso-chat");
+let convActual = null, temporizador = null;
+
+function cabeceras(extra){ return { apikey: SUPABASE_KEY, Authorization: "Bearer " + sesion.access_token, ...(extra || {}) }; }
+function sesionValida(){
+  sesion = leerSesion();
+  if(!sesion){ guardarSesion(null); abrirDialogo("entrar"); $aviso.textContent = "Entra o crea una cuenta para chatear."; return false; }
+  return true;
+}
+function detener(){ if(temporizador){ clearInterval(temporizador); temporizador = null; } }
+
+async function abrirChats(){
+  if(!sesionValida()) return;
+  detener(); convActual = null;
+  $hilo.hidden = true; $lista.hidden = false;
+  document.getElementById("chat-titulo").textContent = "Mis chats";
+  $avisoC.textContent = "Cargando…";
+  if(!$dc.open) $dc.showModal();
+  try{
+    const r = await fetch(`${SUPABASE_URL}/rest/v1/conversaciones?select=id,comprador_id,vendedor_id,anuncios(titulo)&order=created_at.desc`, { headers: cabeceras() });
+    if(!r.ok) throw new Error();
+    const cs = await r.json(), yo = idUsuario();
+    $avisoC.textContent = cs.length ? "" : "Aún no tienes chats. Pulsa «Contactar con el vendedor» en un manga para hablar con él.";
+    $lista.innerHTML = cs.map(c => {
+      const t = c.anuncios ? c.anuncios.titulo : "Manga";
+      return `<button class="conv" data-c="${c.id}" data-t="${esc(t)}">${esc(t)}<small>${c.vendedor_id === yo ? "Alguien quiere comprártelo" : "Hablas con el vendedor"}</small></button>`;
+    }).join("");
+  }catch(e){ $avisoC.textContent = "No se han podido cargar los chats."; }
+}
+function abrirHilo(id, titulo){
+  convActual = id;
+  document.getElementById("chat-titulo").textContent = titulo;
+  $lista.hidden = true; $hilo.hidden = false; $avisoC.textContent = "";
+  $msgs.innerHTML = "";
+  cargarMensajes(true);
+  detener();
+  temporizador = setInterval(() => cargarMensajes(false), 4000);
+}
+async function cargarMensajes(forzar){
+  sesion = leerSesion();
+  if(!convActual || !sesion) return;
+  try{
+    const r = await fetch(`${SUPABASE_URL}/rest/v1/mensajes?select=id,emisor_id,texto&conversacion_id=eq.${convActual}&order=id.asc`, { headers: cabeceras() });
+    if(!r.ok) return;
+    const ms = await r.json(), yo = idUsuario();
+    const abajo = $msgs.scrollTop + $msgs.clientHeight >= $msgs.scrollHeight - 30;
+    $msgs.innerHTML = ms.length
+      ? ms.map(m => `<div class="m ${m.emisor_id === yo ? "mio" : ""}">${esc(m.texto)}</div>`).join("")
+      : `<p class="ayuda">Escribe el primer mensaje para quedar con el vendedor.</p>`;
+    if(forzar || abajo) $msgs.scrollTop = $msgs.scrollHeight;
+  }catch(e){}
+}
+$list.addEventListener("click", async e => {
+  const b = e.target.closest(".contactar"); if(!b) return;
+  if(!sesionValida()) return;
+  const a = anuncios.find(x => String(x.id) === b.dataset.id);
+  if(!a || !a.user_id) return;
+  const yo = idUsuario();
+  b.disabled = true;
+  try{
+    let r = await fetch(`${SUPABASE_URL}/rest/v1/conversaciones?select=id&anuncio_id=eq.${a.id}&comprador_id=eq.${yo}`, { headers: cabeceras() });
+    let cs = r.ok ? await r.json() : [];
+    if(!cs.length){
+      r = await fetch(`${SUPABASE_URL}/rest/v1/conversaciones`, {
+        method: "POST",
+        headers: cabeceras({ "Content-Type": "application/json", Prefer: "return=representation" }),
+        body: JSON.stringify({ anuncio_id: a.id, comprador_id: yo, vendedor_id: a.user_id })
+      });
+      if(!r.ok) throw new Error();
+      cs = await r.json();
+    }
+    if(!$dc.open) $dc.showModal();
+    abrirHilo(cs[0].id, a.titulo);
+  }catch(err){
+    alert("No se ha podido abrir el chat. Sal, vuelve a entrar e inténtalo de nuevo.");
+  }finally{ b.disabled = false; }
+});
+document.getElementById("form-msg").addEventListener("submit", async e => {
+  e.preventDefault();
+  if(!sesionValida() || !convActual) return;
+  const campo = document.getElementById("m-texto"), texto = campo.value.trim();
+  if(!texto) return;
+  campo.value = "";
+  try{
+    const r = await fetch(`${SUPABASE_URL}/rest/v1/mensajes`, {
+      method: "POST",
+      headers: cabeceras({ "Content-Type": "application/json", Prefer: "return=minimal" }),
+      body: JSON.stringify({ conversacion_id: convActual, texto })
+    });
+    if(!r.ok) throw new Error();
+    cargarMensajes(true);
+  }catch(err){
+    campo.value = texto;
+    $avisoC.textContent = "No se ha podido enviar. Inténtalo de nuevo.";
+  }
+});
+$lista.addEventListener("click", e => { const b = e.target.closest(".conv"); if(b) abrirHilo(b.dataset.c, b.dataset.t); });
+document.getElementById("chat-volver").addEventListener("click", abrirChats);
+document.getElementById("chat-cerrar").addEventListener("click", () => $dc.close());
+$dc.addEventListener("close", detener);
+
 // ---- Borrar un anuncio propio ----
 $list.addEventListener("click", async e => {
   const b = e.target.closest(".borrar"); if(!b) return;
