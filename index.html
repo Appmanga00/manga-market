@@ -95,6 +95,7 @@ dialog{max-height:calc(100% - 32px);overflow:auto}
 #dlg-detalle h2{margin-bottom:4px}
 #dlg-detalle .meta{margin:8px 0}
 #dlg-detalle .precio{margin:8px 0 0}
+.punto{display:inline-block;min-width:1.5em;padding:0 6px;margin-left:4px;background:var(--accent);color:#fff;border-radius:999px;font-size:.8rem;text-align:center}
 @media (prefers-reduced-motion:no-preference){.card{transition:transform .12s}.card:hover{transform:translate(-2px,-2px)}}
 </style>
 </head>
@@ -347,12 +348,14 @@ function guardarSesion(d){
     } else { localStorage.removeItem("mm_sesion"); }
   }catch(e){}
   sesion = leerSesion();
+  if(!sesion){ avisos = 0; pend = {}; } else { revisarAvisos(); }
   pintarAuth();
   pintar();
 }
 function pintarAuth(){
+  document.title = (avisos ? "(" + avisos + ") " : "") + "Manga Market · compra y vende mangas";
   $auth.innerHTML = sesion
-    ? `<span class="quien">${esc(sesion.email)}</span><button class="btn fuerte" data-a="vender">Vender un manga</button><button class="btn" data-a="chats">Mis chats</button><button class="btn" data-a="salir">Salir</button>`
+    ? `<span class="quien">${esc(sesion.email)}</span><button class="btn fuerte" data-a="vender">Vender un manga</button><button class="btn" data-a="chats">Mis chats${avisos ? ` <span class="punto">${avisos}</span>` : ""}</button><button class="btn" data-a="salir">Salir</button>`
     : `<button class="btn" data-a="entrar">Entrar</button><button class="btn fuerte" data-a="registro">Registrarse</button>`;
 }
 function abrirDialogo(m){
@@ -402,6 +405,34 @@ $form.addEventListener("submit", async e => {
     $aviso.textContent = "No se ha podido conectar. Comprueba tu conexión.";
   }
 });
+// ---- Avisos de mensajes nuevos ----
+let avisos = 0, pend = {};
+function leerVisto(){ try{ return JSON.parse(localStorage.getItem("mm_visto_" + idUsuario()) || "{}"); }catch(e){ return {}; } }
+function marcarVisto(conv, ultimo){
+  const v = leerVisto();
+  if((v[conv] || 0) >= ultimo) return;
+  v[conv] = ultimo;
+  try{ localStorage.setItem("mm_visto_" + idUsuario(), JSON.stringify(v)); }catch(e){}
+  if(pend[conv]){ delete pend[conv]; avisos = Object.keys(pend).length; pintarAuth(); }
+}
+async function revisarAvisos(){
+  sesion = leerSesion();
+  if(!sesion || document.hidden) return;
+  try{
+    const yo = idUsuario();
+    const r = await fetch(`${SUPABASE_URL}/rest/v1/mensajes?select=id,conversacion_id&emisor_id=neq.${yo}&order=id.desc&limit=100`, { headers: cabeceras() });
+    if(!r.ok) return;
+    const ms = await r.json(), v = leerVisto(), ultimo = {};
+    ms.forEach(m => { if(!ultimo[m.conversacion_id]) ultimo[m.conversacion_id] = m.id; });
+    const nuevo = {};
+    Object.keys(ultimo).forEach(c => { if(ultimo[c] > (v[c] || 0)) nuevo[c] = true; });
+    pend = nuevo;
+    const n = Object.keys(pend).length;
+    if(n !== avisos){ avisos = n; pintarAuth(); }
+  }catch(e){}
+}
+setInterval(revisarAvisos, 20000);
+
 // ---- Chat con el vendedor ----
 const $dc = document.getElementById("dlg-chat");
 const $lista = document.getElementById("chat-lista");
@@ -426,13 +457,14 @@ async function abrirChats(){
   $avisoC.textContent = "Cargando…";
   if(!$dc.open) $dc.showModal();
   try{
+    await revisarAvisos();
     const r = await fetch(`${SUPABASE_URL}/rest/v1/conversaciones?select=id,comprador_id,vendedor_id,anuncios(titulo)&order=created_at.desc`, { headers: cabeceras() });
     if(!r.ok) throw new Error();
     const cs = await r.json(), yo = idUsuario();
     $avisoC.textContent = cs.length ? "" : "Aún no tienes chats. Pulsa «Contactar con el vendedor» en un manga para hablar con él.";
     $lista.innerHTML = cs.map(c => {
       const t = c.anuncios ? c.anuncios.titulo : "Manga";
-      return `<button class="conv" data-c="${c.id}" data-t="${esc(t)}">${esc(t)}<small>${c.vendedor_id === yo ? "Alguien quiere comprártelo" : "Hablas con el vendedor"}</small></button>`;
+      return `<button class="conv" data-c="${c.id}" data-t="${esc(t)}">${esc(t)}<small>${c.vendedor_id === yo ? "Alguien quiere comprártelo" : "Hablas con el vendedor"}${pend[c.id] ? " · <b>mensaje nuevo</b>" : ""}</small></button>`;
     }).join("");
   }catch(e){ $avisoC.textContent = "No se han podido cargar los chats."; }
 }
@@ -452,6 +484,8 @@ async function cargarMensajes(forzar){
     const r = await fetch(`${SUPABASE_URL}/rest/v1/mensajes?select=id,emisor_id,texto&conversacion_id=eq.${convActual}&order=id.asc`, { headers: cabeceras() });
     if(!r.ok) return;
     const ms = await r.json(), yo = idUsuario();
+    const ajenos = ms.filter(m => m.emisor_id !== yo);
+    if(ajenos.length) marcarVisto(convActual, ajenos[ajenos.length - 1].id);
     const abajo = $msgs.scrollTop + $msgs.clientHeight >= $msgs.scrollHeight - 30;
     $msgs.innerHTML = ms.length
       ? ms.map(m => `<div class="m ${m.emisor_id === yo ? "mio" : ""}">${esc(m.texto)}</div>`).join("")
@@ -673,6 +707,7 @@ $fv.addEventListener("submit", async e => {
 
 sesion = leerSesion();
 pintarAuth();
+revisarAvisos();
 
 pintarChips();
 cargar();
