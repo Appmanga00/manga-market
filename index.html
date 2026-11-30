@@ -84,6 +84,17 @@ dialog{max-height:calc(100% - 32px);overflow:auto}
 .filtros label{display:flex;flex-direction:column;gap:2px;font-size:.8rem;font-weight:700}
 .filtros select,.filtros input[type=text]{padding:8px 10px;border:2px solid var(--line);font:inherit;font-weight:400;background:#fff;color:var(--ink);border-radius:0}
 .filtros .check{flex-direction:row;margin-top:0;align-self:flex-end;padding:8px 0}
+.ver{all:unset;display:block;cursor:pointer}
+.ver:hover{text-decoration:underline}
+.ver:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+.card .cover{cursor:pointer}
+#dlg-detalle{max-width:420px}
+.dd-foto{margin-bottom:14px}
+.dd-img{display:block;max-width:100%;max-height:50vh;margin:0 auto;border:3px solid var(--line)}
+.dd-foto .cover{aspect-ratio:auto;height:160px;border:3px solid var(--line)}
+#dlg-detalle h2{margin-bottom:4px}
+#dlg-detalle .meta{margin:8px 0}
+#dlg-detalle .precio{margin:8px 0 0}
 @media (prefers-reduced-motion:no-preference){.card{transition:transform .12s}.card:hover{transform:translate(-2px,-2px)}}
 </style>
 </head>
@@ -175,6 +186,16 @@ dialog{max-height:calc(100% - 32px);overflow:auto}
   </form>
 </dialog>
 
+<dialog id="dlg-detalle" aria-labelledby="dd-titulo">
+  <div class="dd-foto" id="dd-foto"></div>
+  <h2 id="dd-titulo"></h2>
+  <p class="autor" id="dd-autor"></p>
+  <div class="meta" id="dd-meta"></div>
+  <p class="precio" id="dd-precio"></p>
+  <p class="ayuda" id="dd-info"></p>
+  <div class="acciones" id="dd-acciones"></div>
+</dialog>
+
 <dialog id="dlg-editar" aria-labelledby="de-titulo">
   <h2 id="de-titulo">Editar anuncio</h2>
   <form id="form-editar">
@@ -262,14 +283,14 @@ function pintar(){
     return;
   }
   $list.innerHTML = lista.map(a => `
-    <article class="card${a.vendido ? " vendido" : ""}">
+    <article class="card${a.vendido ? " vendido" : ""}" data-id="${a.id}">
       <div class="cover ${claseGenero(a.genero)}">
         ${a.vendido ? `<span class="tag-vendido">Vendido</span>` : ""}
         ${a.foto_url ? `<img src="${esc(a.foto_url)}" alt="Portada de ${esc(a.titulo)}" loading="lazy">`
                      : `<div class="ph dots"></div><b>${esc(a.titulo.charAt(0))}</b>`}
       </div>
       <div class="info">
-        <h2>${esc(a.titulo)}</h2>
+        <h2><button class="ver" type="button">${esc(a.titulo)}</button></h2>
         <p class="autor">${esc(a.autor)}</p>
         <div class="meta">
           <span class="badge">${esc(a.genero)}</span>
@@ -438,7 +459,7 @@ async function cargarMensajes(forzar){
     if(forzar || abajo) $msgs.scrollTop = $msgs.scrollHeight;
   }catch(e){}
 }
-$list.addEventListener("click", async e => {
+document.addEventListener("click", async e => {
   const b = e.target.closest(".contactar"); if(!b) return;
   if(!sesionValida()) return;
   const a = anuncios.find(x => String(x.id) === b.dataset.id);
@@ -457,6 +478,7 @@ $list.addEventListener("click", async e => {
       if(!r.ok) throw new Error();
       cs = await r.json();
     }
+    if($dd.open) $dd.close();
     if(!$dc.open) $dc.showModal();
     abrirHilo(cs[0].id, a.titulo);
   }catch(err){
@@ -486,6 +508,31 @@ $lista.addEventListener("click", e => { const b = e.target.closest(".conv"); if(
 document.getElementById("chat-volver").addEventListener("click", abrirChats);
 document.getElementById("chat-cerrar").addEventListener("click", () => $dc.close());
 $dc.addEventListener("close", detener);
+
+// ---- Detalle de un manga ----
+const $dd = document.getElementById("dlg-detalle");
+$list.addEventListener("click", e => {
+  const el = e.target.closest(".ver, .cover"); if(!el) return;
+  const card = el.closest(".card"); if(!card) return;
+  const a = anuncios.find(x => String(x.id) === card.dataset.id); if(!a) return;
+  const mio = !!(sesion && a.user_id && a.user_id === idUsuario());
+  document.getElementById("dd-foto").innerHTML = a.foto_url
+    ? `<img class="dd-img" src="${esc(a.foto_url)}" alt="Portada de ${esc(a.titulo)}">`
+    : `<div class="cover ${claseGenero(a.genero)}"><div class="ph dots"></div><b>${esc(a.titulo.charAt(0))}</b></div>`;
+  document.getElementById("dd-titulo").textContent = a.titulo;
+  document.getElementById("dd-autor").textContent = a.autor || "";
+  document.getElementById("dd-meta").innerHTML =
+    `<span class="badge">${esc(a.genero)}</span><span class="badge">${esc(a.estado)}</span><span class="badge entrega">${esc(a.entrega)}</span>`;
+  document.getElementById("dd-precio").textContent = Number(a.precio).toFixed(2).replace(".", ",") + " €" + (a.ciudad ? " · " + a.ciudad : "");
+  const fecha = a.created_at ? new Date(a.created_at).toLocaleDateString("es-ES") : "";
+  document.getElementById("dd-info").textContent =
+    (fecha ? "Publicado el " + fecha + ". " : "") + (a.vendido ? "Este manga ya está vendido." : mio ? "Este es tu anuncio." : "");
+  document.getElementById("dd-acciones").innerHTML =
+    (a.user_id && !a.vendido && !mio ? `<button class="btn fuerte contactar" data-id="${a.id}">Contactar con el vendedor</button>` : "") +
+    `<button class="btn" type="button" id="dd-cerrar">Cerrar</button>`;
+  $dd.showModal();
+});
+$dd.addEventListener("click", e => { if(e.target.closest("#dd-cerrar")) $dd.close(); });
 
 // ---- Editar un anuncio propio ----
 const $de = document.getElementById("dlg-editar");
