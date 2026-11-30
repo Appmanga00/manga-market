@@ -80,6 +80,10 @@ dialog{max-height:calc(100% - 32px);overflow:auto}
 .card.vendido .cover img,.card.vendido .cover b,.card.vendido .cover .ph{filter:grayscale(1);opacity:.55}
 .check{display:flex;align-items:center;gap:8px;margin-top:14px;font-weight:700}
 .check input{width:auto}
+.filtros{display:flex;gap:12px;flex-wrap:wrap;padding:0 0 20px}
+.filtros label{display:flex;flex-direction:column;gap:2px;font-size:.8rem;font-weight:700}
+.filtros select,.filtros input[type=text]{padding:8px 10px;border:2px solid var(--line);font:inherit;font-weight:400;background:#fff;color:var(--ink);border-radius:0}
+.filtros .check{flex-direction:row;margin-top:0;align-self:flex-end;padding:8px 0}
 @media (prefers-reduced-motion:no-preference){.card{transition:transform .12s}.card:hover{transform:translate(-2px,-2px)}}
 </style>
 </head>
@@ -95,6 +99,24 @@ dialog{max-height:calc(100% - 32px);overflow:auto}
       <div class="auth" id="auth"></div>
     </div>
     <div class="chips" id="chips" role="group" aria-label="Filtrar por género"></div>
+    <div class="filtros">
+      <label>Ordenar por
+        <select id="f-orden">
+          <option value="nuevos">Más recientes</option>
+          <option value="barato">Precio: de menor a mayor</option>
+          <option value="caro">Precio: de mayor a menor</option>
+        </select>
+      </label>
+      <label>Estado
+        <select id="f-estado">
+          <option value="">Todos</option><option>como nuevo</option><option>buen estado</option><option>usado</option>
+        </select>
+      </label>
+      <label>Ciudad
+        <input id="f-ciudad" type="text" placeholder="Ej: Terrassa">
+      </label>
+      <label class="check"><input id="f-vendidos" type="checkbox"> Ocultar vendidos</label>
+    </div>
   </div>
 </header>
 
@@ -218,11 +240,22 @@ $chips.addEventListener("click", e => {
   genero = b.dataset.g; pintarChips(); pintar();
 });
 document.getElementById("q").addEventListener("input", e => { texto = e.target.value.trim().toLowerCase(); pintar(); });
+["f-orden", "f-estado", "f-vendidos"].forEach(id => document.getElementById(id).addEventListener("change", () => pintar()));
+document.getElementById("f-ciudad").addEventListener("input", () => pintar());
 
 function pintar(){
+  const estado = document.getElementById("f-estado").value;
+  const ciudad = document.getElementById("f-ciudad").value.trim().toLowerCase();
+  const sinVendidos = document.getElementById("f-vendidos").checked;
+  const orden = document.getElementById("f-orden").value;
   const lista = anuncios.filter(a =>
     (genero === "todos" || a.genero === genero) &&
+    (!estado || a.estado === estado) &&
+    (!ciudad || (a.ciudad || "").toLowerCase().includes(ciudad)) &&
+    (!sinVendidos || !a.vendido) &&
     (!texto || (a.titulo + " " + (a.autor || "")).toLowerCase().includes(texto)));
+  if(orden === "barato") lista.sort((x, y) => x.precio - y.precio);
+  else if(orden === "caro") lista.sort((x, y) => y.precio - x.precio);
   $count.textContent = lista.length === 1 ? "1 manga" : lista.length + " mangas";
   if(!lista.length){
     $list.innerHTML = `<div class="msg" style="grid-column:1/-1">No hay mangas con esos filtros. Prueba con otro género o borra la búsqueda.</div>`;
